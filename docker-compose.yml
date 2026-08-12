@@ -9,11 +9,11 @@ services:
       - "127.0.0.1:8642:8642"   # Gateway API 
       - "127.0.0.1:9119:9119"   # Web UI Dashboard 
     volumes:
-      - ${HOME}/.hermes:/opt/data
+      - ${HOME}/.hermes/hermes-docker-data:/opt/data
     environment:
       HERMES_AUTH_TOKEN: "${HERMES_AUTH_TOKEN}"
-      OLLAMA_HOST: "http://host.docker.internal:11434"
-      MODEL: "deepseek-v4-flash:cloud"
+      OLLAMA_HOST: "http://manifest:2099/v1"  #"http://host.docker.internal:11434"
+      MODEL: "manifest/auto"
       HERMES_UID: "501"
       HERMES_GID: "501"
       HERMES_DASHBOARD: "1"
@@ -31,6 +31,7 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on: 
+      - manifest
       - firecrawl
       - camofox
       - signal-cli
@@ -43,9 +44,48 @@ services:
     deploy:
       resources:
         limits:
-          memory: 4G
+          memory: 8G
           cpus: "4"
     command: gateway run 
+    networks:
+      - hermes-net
+  manifest:
+    image: manifestdotbuild/manifest:latest
+    container_name: hermes-manifest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:2099:2099" # dashboard UI
+    environment:
+      - NODE_ENV=production
+      - OLLAMA_HOST=http://host.docker.internal:11434
+      - BETTER_AUTH_SECRET=${BETTER_AUTH_SECRET}
+      - MANIFEST_ENCRYPTION_KEY=${MANIFEST_ENC_KEY}
+      - DATABASE_URL=postgresql://manifest_user:${MANIFEST_ENC_KEY}@manifest-db:5432/manifest_prod
+      - PORT=2099
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      manifest-db:
+        condition: service_healthy
+    volumes:
+      - ${HOME}/.hermes/manifest-data:/app/data
+    networks:
+      - hermes-net
+  manifest-db:
+    image: postgres:16-alpine
+    container_name: hermes-manifest-db
+    restart: unless-stopped
+    environment: 
+      POSTGRES_USER: "manifest_user"
+      POSTGRES_PASSWORD: "${MANIFEST_ENC_KEY}"
+      POSTGRES_DB: "manifest_prod"
+    volumes:
+      - ${HOME}/.hermes/manifest-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U manifest_user -d manifest_prod"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
     networks:
       - hermes-net
   camofox:
