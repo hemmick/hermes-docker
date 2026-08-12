@@ -1,0 +1,131 @@
+services:
+  hermes:
+    build:
+      context: .
+      dockerfile: Dockerfile.hermes
+    container_name: hermes-docker
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8642:8642"   # Gateway API 
+      - "127.0.0.1:9119:9119"   # Web UI Dashboard 
+    volumes:
+      - ${HOME}/.hermes:/opt/data
+    environment:
+      HERMES_AUTH_TOKEN: "${HERMES_AUTH_TOKEN}"
+      OLLAMA_HOST: "http://host.docker.internal:11434"
+      MODEL: "deepseek-v4-flash:cloud"
+      HERMES_UID: "501"
+      HERMES_GID: "501"
+      HERMES_DASHBOARD: "1"
+      HERMES_DASHBOARD_HOST: "0.0.0.0"
+      HERMES_DASHBOARD_BASIC_AUTH_USERNAME: "admin"
+      HERMES_DASHBOARD_BASIC_AUTH_PASSWORD: "${HERMES_DASHBOARD_PASS}"
+      WEB_BACKEND: "firecrawl"
+      FIRECRAWL_API_URL: "http://firecrawl:3002"
+      FIRECRAWL_API_KEY: "${FIRECRAWL_AUTH_TOKEN}"
+      CAMOFOX_URL: "http://camofox:8080"
+      CAMOFOX_API_KEY: "${CAMOFOX_AUTH_TOKEN}"
+      SIGNAL_HTTP_URL: "http://signal-cli:8080"
+      SIGNAL_ACCOUNT: "${SIGNAL_ACCOUNT}"
+      SIGNAL_ALLOWED_USERS: "${SIGNAL_ALLOWED_USERS}"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on: 
+      - firecrawl
+      - camofox
+      - signal-cli
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8642/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          memory: 4G
+          cpus: "4"
+    command: gateway run 
+    networks:
+      - hermes-net
+  camofox:
+    image: ghcr.io/jo-inc/camofox-browser:latest
+    container_name: hermes-camofox
+    restart: unless-stopped
+    environment:
+      CAMOFOX_PORT: "8080"
+      CAMOFOX_HOST: "0.0.0.0"
+      CAMOFOX_AUTH_MODE: "auto"
+      CAMOFOX_API_KEY: "${CAMOFOX_AUTH_TOKEN}"
+    volumes:
+      - ${HOME}/.hermes/camofox-profiles:/profiles
+    networks:
+      - hermes-net
+  firecrawl:
+    image: ghcr.io/firecrawl/firecrawl:latest
+    container_name: hermes-firecrawl
+    restart: unless-stopped
+    environment:
+      REDIS_URL: "redis://firecrawl-redis:6379"
+      REDIS_RATE_LIMIT_URL: "redis://firecrawl-redis:6379" 
+      PORT: "3002"
+      API_KEY: "${FIRECRAWL_AUTH_TOKEN}"
+      USE_DB_AUTHENTICATION: "false"
+      NUQ_DATABASE_URL: "postgres://postgres:${FIRECRAWL_AUTH_TOKEN}@firecrawl-db:5432/postgres"
+      NUQ_RABBITMQ_URL: "amqp://guest:guest@firecrawl-mq:5672"
+      DISABLE_AUTO_CONTAINERS: "true"
+    depends_on:
+      firecrawl-redis:
+        condition: service_started
+      firecrawl-db:
+        condition: service_healthy
+      firecrawl-mq:
+        condition: service_started
+    networks:
+      - hermes-net
+  firecrawl-redis:
+    image: redis:7-alpine
+    container_name: hermes-redis
+    restart: unless-stopped
+    networks:
+      - hermes-net
+  firecrawl-db:
+    image: ghcr.io/firecrawl/nuq-postgres
+    container_name: hermes-firecrawl-db
+    restart: unless-stopped
+    environment: 
+      POSTGRES_USER: "postgres"
+      POSTGRES_PASSWORD: "${FIRECRAWL_AUTH_TOKEN}"
+      POSTGRES_DB: "postgres"
+    volumes:
+      - ${HOME}/.hermes/firecrawl-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U postgres -d postgres" ]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    networks:
+      - hermes-net
+  firecrawl-mq:
+    image: rabbitmq:3-management-alpine
+    container_name: hermes-firecrawl-mq
+    restart: unless-stopped
+    networks: 
+      - hermes-net
+  signal-cli:
+    build:
+      context: .
+      dockerfile: Dockerfile.signal
+    container_name: hermes-signal
+    restart: unless-stopped
+    environment:
+      - JAVA_OPTS=-Djava.library.path=/opt/signal-native
+    volumes:
+      - ${HOME}/.hermes/signal-data:/root/.local/share/signal-cli
+      - ${HOME}/.hermes/signal-native:/opt/signal-native
+    networks:
+      - hermes-net
+networks:
+  hermes-net:
+    driver: bridge 

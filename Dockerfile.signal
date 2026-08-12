@@ -1,0 +1,29 @@
+# syntax=docker/dockerfile:1
+
+FROM eclipse-temurin:25-jre
+
+ENV SIGNAL_CLI_CONFIG_DIR=/root/.local/share/signal-cli
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl wget tar zip unzip \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN set -eux; \
+    VERSION="$(curl -fsSL https://api.github.com/repos/AsamK/signal-cli/releases/latest \
+                | grep '"tag_name"' \
+                | cut -d'"' -f4 \
+                | sed 's/^v//')"; \
+    echo "Installing signal-cli ${VERSION}"; \
+    wget -q \
+      https://github.com/AsamK/signal-cli/releases/download/v${VERSION}/signal-cli-${VERSION}.tar.gz \
+      -O /tmp/signal-cli.tar.gz; \
+    tar -xzf /tmp/signal-cli.tar.gz -C /opt; \
+    ln -sf /opt/signal-cli-${VERSION}/bin/signal-cli /usr/local/bin/signal-cli; \
+    chmod +x /opt/signal-cli-${VERSION}/bin/signal-cli; \
+    rm /tmp/signal-cli.tar.gz;
+
+ENV JAVA_TOOL_OPTIONS="-Djava.library.path=/opt/signal-native"
+
+EXPOSE 8080
+
+ENTRYPOINT ["sh", "-c", "exec signal-cli --config \"${SIGNAL_CLI_CONFIG_DIR}\" daemon --http 0.0.0.0:8080"]
